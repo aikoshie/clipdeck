@@ -5,16 +5,21 @@ import {
   ListVideo,
   Loader2,
   Monitor,
+  ScanSearch,
   Smartphone,
   Square as SquareIcon,
 } from 'lucide-react';
 import {
+  AutoDetectMode,
+  AutoDetectProgress,
+  AutoDetectResult,
   ClipSegment,
   ExportMultiMode,
   ExportOutputFormat,
   ExportProgress,
   ExportQualityMode,
   ExportResult,
+  NormalizedRect,
   PreviewSession,
   SubtitleCue,
   SubtitleStyle,
@@ -27,11 +32,13 @@ import { TransportBar } from './components/TransportBar';
 import { AudioSyncPanel } from './components/AudioSyncPanel';
 import { SegmentList } from './components/SegmentList';
 import { SubtitlePanel } from './components/SubtitlePanel';
+import { AutoDetectPanel } from './components/AutoDetectPanel';
+import { RoiOverlay } from './components/RoiOverlay';
 import { ExportPanel } from './components/ExportPanel';
 import { clamp } from './utils/time';
 
 type PlaybackMode = 'normal' | 'ab' | 'single-segment' | 'sequence';
-type RightWorkbenchTab = 'segments' | 'subtitles';
+type RightWorkbenchTab = 'segments' | 'subtitles' | 'detect';
 
 function dirnameOf(filePath: string): string {
   const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
@@ -81,6 +88,18 @@ export const App: React.FC = () => {
   });
   const [burnSubtitles, setBurnSubtitles] = useState(true);
   const [exportSrt, setExportSrt] = useState(false);
+
+  // Auto-detect (ROI overlay) state
+  const [selectingRoi, setSelectingRoi] = useState(false);
+  const [roi, setRoi] = useState<NormalizedRect | null>(null);
+  const [roiRefTime, setRoiRefTime] = useState<number | null>(null);
+  const [detectMode, setDetectMode] = useState<AutoDetectMode>('disappeared');
+  const [detectMinDuration, setDetectMinDuration] = useState(5);
+  const [detectPadding, setDetectPadding] = useState(1);
+  const [detectSensitivity, setDetectSensitivity] = useState(0.65);
+  const [detectScanning, setDetectScanning] = useState(false);
+  const [detectProgress, setDetectProgress] = useState<AutoDetectProgress | null>(null);
+  const [detectResult, setDetectResult] = useState<AutoDetectResult | null>(null);
 
   // Audio track & A/V sync state
   const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
@@ -134,12 +153,19 @@ export const App: React.FC = () => {
     return `${preview.audioUrlBase}&track=${selectedTrackIndex}`;
   }, [preview, useExternalAudio, selectedTrackIndex]);
 
-  // Listen for export progress events from Electron main process
+  // Listen for export & auto-detect progress events from Electron main process
   useEffect(() => {
     if (!window.clipdeck) return;
-    return window.clipdeck.onExportProgress((progress) => {
+    const unsubExport = window.clipdeck.onExportProgress((progress) => {
       setExportProgress(progress);
     });
+    const unsubDetect = window.clipdeck.onAutoDetectProgress((progress) => {
+      setDetectProgress(progress);
+    });
+    return () => {
+      unsubExport();
+      unsubDetect();
+    };
   }, []);
 
   // Sync volume & mute to video / external audio
@@ -237,6 +263,11 @@ export const App: React.FC = () => {
     setActivePreviewSegmentId(null);
     setSegments([]);
     setSubtitleCues([]);
+    setSelectingRoi(false);
+    setRoi(null);
+    setRoiRefTime(null);
+    setDetectResult(null);
+    setDetectProgress(null);
     setAudioOffsetMs(0);
     setSelectedTrackIndex(0);
     setLastExportResult(null);
@@ -591,6 +622,77 @@ export const App: React.FC = () => {
     setSubtitleCues((prev) => prev.filter((c) => c.id !== id));
   }, []);
 
+  // Auto-detect ROI handlers
+  const handleToggleSelectRoi = useCallback(() => {
+    setSelectingRoi((prev) => {
+      const next = !prev;
+      if (next && videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleFinishSelectRoi = useCallback(
+    (rect: NormalizedRect) => {
+      const refTime = videoRef.current?.currentTime ?? currentTime;
+      setRoi(rect);
+      setRoiRefTime(refTime);
+      setSelectingRoi(false);
+      setDetectResult(null);
+    },
+    [currentTime]
+  );
+
+  const handleStartAutoDetect = useCallback(async () => {
+    if (!window.clipdeck || !selectedFile || !metadata || !roi) return;
+    setDetectScanning(true);
+    setDetectResult(null);
+    setDetectProgress({ percent: 0, scannedSec: 0, totalSec: metadata.duration });
+
+    try {
+      const res = await window.clipdeck.autoDetectSegments({
+        sourcePath: selectedFile.path,
+        duration: metadata.duration,
+        roi,
+        referenceTimeSec: roiRefTime ?? currentTime,
+        mode: detectMode,
+        sensitivity: detectSensitivity,
+        minDurationSec: detectMinDuration,
+        paddingSec: detectPadding,
+      });
+      setDetectResult(res);
+
+      if (res.success && res.segments.length > 0) {
+        const now = Date.now();
+        const detectedClips: ClipSegment[] = res.segments.map((seg, idx) => ({
+          id: `detect-${now}-${idx}`,
+          start: seg.start,
+          end: seg.end,
+          keep: true,
+          label: `自動偵測 #${idx + 1}`,
+        }));
+        setSegments((prev) => [...prev, ...detectedClips]);
+      }
+    } finally {
+      setDetectScanning(false);
+    }
+  }, [
+    selectedFile,
+    metadata,
+    roi,
+    roiRefTime,
+    currentTime,
+    detectMode,
+    detectSensitivity,
+    detectMinDuration,
+    detectPadding,
+  ]);
+
+  const handleCancelAutoDetect = useCallback(() => {
+    window.clipdeck?.cancelAutoDetect();
+  }, []);
+
   // Export handler
   const handlePickOutputDir = useCallback(async () => {
     if (!window.clipdeck) return;
@@ -794,6 +896,15 @@ export const App: React.FC = () => {
                 </div>
               )}
 
+              {/* Interactive ROI Selection Overlay for Auto-Detect */}
+              <RoiOverlay
+                videoRef={videoRef}
+                selecting={selectingRoi}
+                visible={rightTab === 'detect' || selectingRoi}
+                roi={roi}
+                onFinishSelect={handleFinishSelectRoi}
+              />
+
               {/* Live Subtitle Preview Overlay */}
               {activeSubtitleLines.length > 0 && (
                 <div
@@ -890,30 +1001,41 @@ export const App: React.FC = () => {
           onChangeOffset={setAudioOffsetMs}
         />
 
-        {/* Direct 1-click Switcher: Segments vs Timed Subtitles (zero dropdowns) */}
+        {/* Direct 1-click Switcher: Segments / Subtitles / Auto-Detect (zero dropdowns) */}
         <div className="px-3 pt-2.5 pb-1.5 border-b border-surface-700/80 bg-surface-900/80 shrink-0">
-          <div className="grid grid-cols-2 gap-1 bg-surface-950 p-0.5 rounded-lg border border-surface-700">
+          <div className="grid grid-cols-3 gap-1 bg-surface-950 p-0.5 rounded-lg border border-surface-700">
             <button
               onClick={() => setRightTab('segments')}
-              className={`py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+              className={`py-1.5 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 rightTab === 'segments'
                   ? 'bg-surface-700 text-white'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <ListVideo className="w-3.5 h-3.5 text-emerald-400" />
-              <span>多段剪輯 ({segments.length})</span>
+              <span>片段 ({segments.length})</span>
             </button>
             <button
               onClick={() => setRightTab('subtitles')}
-              className={`py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+              className={`py-1.5 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors ${
                 rightTab === 'subtitles'
                   ? 'bg-surface-700 text-white'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <Captions className="w-3.5 h-3.5 text-accent-400" />
-              <span>時間軸字幕 ({subtitleCues.length})</span>
+              <span>字幕 ({subtitleCues.length})</span>
+            </button>
+            <button
+              onClick={() => setRightTab('detect')}
+              className={`py-1.5 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors ${
+                rightTab === 'detect'
+                  ? 'bg-surface-700 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ScanSearch className="w-3.5 h-3.5 text-amber-400" />
+              <span>自動篩選</span>
             </button>
           </div>
         </div>
@@ -946,7 +1068,7 @@ export const App: React.FC = () => {
               onToggleSequencePreview={handleToggleSequencePreview}
               onClearAll={() => setSegments([])}
             />
-          ) : (
+          ) : rightTab === 'subtitles' ? (
             <SubtitlePanel
               cues={subtitleCues}
               style={subtitleStyle}
@@ -960,6 +1082,33 @@ export const App: React.FC = () => {
               onRemoveCue={handleRemoveCue}
               onClearCues={() => setSubtitleCues([])}
               onSeekTo={seekTo}
+            />
+          ) : (
+            <AutoDetectPanel
+              disabled={!preview || loadingVideo}
+              selectingRoi={selectingRoi}
+              roi={roi}
+              referenceTimeSec={roiRefTime}
+              mode={detectMode}
+              minDurationSec={detectMinDuration}
+              paddingSec={detectPadding}
+              sensitivity={detectSensitivity}
+              scanning={detectScanning}
+              progress={detectProgress}
+              lastResult={detectResult}
+              onToggleSelectRoi={handleToggleSelectRoi}
+              onClearRoi={() => {
+                setRoi(null);
+                setRoiRefTime(null);
+                setDetectResult(null);
+              }}
+              onChangeMode={setDetectMode}
+              onChangeMinDuration={setDetectMinDuration}
+              onChangePadding={setDetectPadding}
+              onChangeSensitivity={setDetectSensitivity}
+              onStartScan={handleStartAutoDetect}
+              onCancelScan={handleCancelAutoDetect}
+              onGoToSegments={() => setRightTab('segments')}
             />
           )}
         </div>

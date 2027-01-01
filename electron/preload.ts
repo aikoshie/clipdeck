@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { ClipDeckAPI, ExportProgress, ExportRequest, ExportOutputFormat } from '../shared/types';
+import {
+  AutoDetectProgress,
+  AutoDetectRequest,
+  ClipDeckAPI,
+  ExportProgress,
+  ExportRequest,
+  ExportOutputFormat,
+} from '../shared/types';
 
 const api: ClipDeckAPI = {
   selectFolder: () => ipcRenderer.invoke('dialog:selectFolder'),
@@ -13,6 +20,8 @@ const api: ClipDeckAPI = {
     ipcRenderer.invoke('export:suggestName', sourcePath, outputDir, ext),
   exportClips: (req: ExportRequest) => ipcRenderer.invoke('export:run', req),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
+  autoDetectSegments: (req: AutoDetectRequest) => ipcRenderer.invoke('detect:run', req),
+  cancelAutoDetect: () => ipcRenderer.invoke('detect:cancel'),
   revealInFolder: (filePath: string) => ipcRenderer.invoke('shell:reveal', filePath),
   getInitialFile: () => ipcRenderer.invoke('file:getInitial'),
   onOpenExternalFile: (callback: (filePath: string) => void) => {
@@ -31,6 +40,15 @@ const api: ClipDeckAPI = {
     ipcRenderer.on('export:progress', listener);
     return () => {
       ipcRenderer.removeListener('export:progress', listener);
+    };
+  },
+  onAutoDetectProgress: (callback: (progress: AutoDetectProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: AutoDetectProgress) => {
+      callback(progress);
+    };
+    ipcRenderer.on('detect:progress', listener);
+    return () => {
+      ipcRenderer.removeListener('detect:progress', listener);
     };
   },
 };

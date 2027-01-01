@@ -107,6 +107,40 @@ export interface PreviewSession {
   remuxed: boolean;
 }
 
+export interface NormalizedRect {
+  x: number; // 0..1
+  y: number; // 0..1
+  width: number; // 0..1
+  height: number; // 0..1
+}
+
+export type AutoDetectMode = 'disappeared' | 'appeared';
+
+export interface AutoDetectRequest {
+  sourcePath: string;
+  duration: number;
+  roi: NormalizedRect;
+  referenceTimeSec: number; // timestamp of the frame where the overlay is visible
+  mode: AutoDetectMode;
+  sensitivity: number; // 0.35..0.85 (similarity threshold below which overlay is considered disappeared)
+  minDurationSec: number; // default 5
+  paddingSec: number; // default 1
+  mergeGapSec?: number; // default 2
+}
+
+export interface AutoDetectProgress {
+  percent: number; // 0..100
+  scannedSec: number;
+  totalSec: number;
+}
+
+export interface AutoDetectResult {
+  success: boolean;
+  segments: Array<{ start: number; end: number }>;
+  error?: string;
+  cancelled?: boolean;
+}
+
 export interface ClipDeckAPI {
   selectFolder: () => Promise<string | null>;
   selectOutputFolder: (defaultPath?: string) => Promise<string | null>;
@@ -117,8 +151,11 @@ export interface ClipDeckAPI {
   suggestOutputName: (sourcePath: string, outputDir: string, ext: ExportOutputFormat) => Promise<string>;
   exportClips: (req: ExportRequest) => Promise<ExportResult>;
   cancelExport: () => Promise<void>;
+  autoDetectSegments: (req: AutoDetectRequest) => Promise<AutoDetectResult>;
+  cancelAutoDetect: () => Promise<void>;
   revealInFolder: (filePath: string) => Promise<void>;
   getInitialFile: () => Promise<string | null>;
   onOpenExternalFile: (callback: (filePath: string) => void) => () => void;
   onExportProgress: (callback: (progress: ExportProgress) => void) => () => void;
+  onAutoDetectProgress: (callback: (progress: AutoDetectProgress) => void) => () => void;
 }

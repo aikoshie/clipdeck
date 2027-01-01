@@ -2,10 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
-import { ExportOutputFormat, ExportRequest } from '../shared/types';
+import { AutoDetectRequest, ExportOutputFormat, ExportRequest } from '../shared/types';
 import { exportRunner, probeVideo, suggestNewBaseName } from './ffmpeg-service';
 import { scanVideoFolder } from './folder-scanner';
 import { LocalMediaServer } from './media-server';
+import { roiDetectorRunner } from './roi-detector';
 import { parseSrtContent } from './subtitle-service';
 
 let mainWindow: BrowserWindow | null = null;
@@ -177,6 +178,16 @@ function registerIpcHandlers(): void {
     exportRunner.cancel();
   });
 
+  ipcMain.handle('detect:run', async (event, req: AutoDetectRequest) => {
+    return roiDetectorRunner.detect(req, (progress) => {
+      event.sender.send('detect:progress', progress);
+    });
+  });
+
+  ipcMain.handle('detect:cancel', async () => {
+    roiDetectorRunner.cancel();
+  });
+
   ipcMain.handle('shell:reveal', async (_event, filePath: string) => {
     shell.showItemInFolder(filePath);
   });
@@ -196,6 +207,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', async () => {
   exportRunner.cancel();
+  roiDetectorRunner.cancel();
   await mediaServer.stop();
 });
 
