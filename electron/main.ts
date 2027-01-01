@@ -1,9 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import fsp from 'fs/promises';
 import path from 'path';
 import { ExportOutputFormat, ExportRequest } from '../shared/types';
 import { exportRunner, probeVideo, suggestNewBaseName } from './ffmpeg-service';
 import { scanVideoFolder } from './folder-scanner';
 import { LocalMediaServer } from './media-server';
+import { parseSrtContent } from './subtitle-service';
 
 let mainWindow: BrowserWindow | null = null;
 const mediaServer = new LocalMediaServer();
@@ -59,6 +61,20 @@ function registerIpcHandlers(): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
+  });
+
+  ipcMain.handle('dialog:importSrt', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const result = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '匯入 .srt 字幕檔',
+      filters: [{ name: 'SRT 字幕檔', extensions: ['srt'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    const content = await fsp.readFile(filePath, 'utf8');
+    const cues = parseSrtContent(content);
+    return { filePath, cues };
   });
 
   ipcMain.handle('folder:scan', async (_event, folderPath: string) => {

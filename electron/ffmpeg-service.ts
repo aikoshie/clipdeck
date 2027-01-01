@@ -13,6 +13,12 @@ import {
   ExportResult,
   VideoMetadata,
 } from '../shared/types';
+import {
+  collectMergedSubtitles,
+  collectSegmentLocalSubtitles,
+  generateAssContent,
+  generateSrtContent,
+} from './subtitle-service';
 
 function fixAsarPath(binPath: string): string {
   return binPath.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
@@ -217,16 +223,18 @@ export interface SingleSegmentArgsOptions {
   audioOffsetMs: number;
   qualityMode: ExportQualityMode;
   outputFormat: ExportOutputFormat;
+  assFilename?: string; // relative filename in ffmpeg cwd (e.g. 'sub.ass')
 }
 
 /**
- * Builds FFmpeg CLI arguments for exporting a single segment with optional audio track selection
- * and A/V sync offset (negative = audio earlier, positive = audio later).
+ * Builds FFmpeg CLI arguments for exporting a single segment with optional audio track selection,
+ * A/V sync offset (negative = audio earlier, positive = audio later), and ASS hardsub burning.
  */
 export function buildSingleSegmentArgs(opts: SingleSegmentArgsOptions): string[] {
   const duration = Math.max(0.05, opts.end - opts.start);
   const offsetSec = opts.audioOffsetMs / 1000;
   const hasAudio = opts.audioTrackIndex >= 0;
+  const hasHardsub = Boolean(opts.assFilename);
 
   const args: string[] = ['-y', '-hide_banner'];
 
@@ -257,7 +265,12 @@ export function buildSingleSegmentArgs(opts: SingleSegmentArgsOptions): string[]
     args.push('-map', '0:v:0', '-map', `1:a:${opts.audioTrackIndex}?`);
   }
 
-  if (opts.qualityMode === 'accurate') {
+  if (hasHardsub && opts.assFilename) {
+    args.push('-vf', `ass=${opts.assFilename}`);
+  }
+
+  // Burning hard subtitles requires video re-encoding even if user selected lossless
+  if (opts.qualityMode === 'accurate' || hasHardsub) {
     args.push(
       '-c:v',
       'libx264',
@@ -309,7 +322,8 @@ class ExportRunner {
 
   private runFfmpeg(
     args: string[],
-    onTime?: (sec: number) => void
+    onTime?: (sec: number) => void,
+    cwd?: string
   ): Promise<void> {
     const ffmpegPath = getFfmpegPath();
     return new Promise((resolve, reject) => {
@@ -318,7 +332,7 @@ class ExportRunner {
         return;
       }
 
-      const proc = spawn(ffmpegPath, args);
+      const proc = spawn(ffmpegPath, args, cwd ? { cwd } : undefined);
       this.activeProc = proc;
       let stderrTail = '';
 
@@ -371,7 +385,10 @@ class ExportRunner {
 
     const totalDuration = keptSegments.reduce((acc, seg) => acc + (seg.end - seg.start), 0);
     const outputPaths: string[] = [];
-    const tempFiles: string[] = [];
+    const timedCues = req.subtitles ?? [];
+    const subtitleStyle = req.subtitleStyle ?? { fontSize: 'md', position: 'bottom' };
+    const shouldBurn = req.burnSubtitles !== false;
+    const shouldExportSrt = Boolean(req.exportSrt);
 
     try {
       if (keptSegments.length === 1 || req.multiMode === 'separate') {
@@ -390,47 +407,85 @@ class ExportRunner {
             suffix
           );
 
-          const args = buildSingleSegmentArgs({
-            sourcePath: req.sourcePath,
-            outputPath: outPath,
-            start: seg.start,
-            end: seg.end,
-            audioTrackIndex: req.audioTrackIndex,
-            audioOffsetMs: req.audioOffsetMs,
-            qualityMode: req.qualityMode,
-            outputFormat: req.outputFormat,
-          });
+          const localSubs = collectSegmentLocalSubtitles(seg, timedCues);
+          let subTempDir: string | undefined;
+          let assFilename: string | undefined;
 
-          const stageLabel =
-            keptSegments.length > 1
-              ? `匯出片段 ${i + 1} / ${keptSegments.length}`
-              : '正在匯出新影片';
+          try {
+            if (shouldBurn && localSubs.length > 0) {
+              subTempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'clipdeck-sub-'));
+              assFilename = 'sub.ass';
+              const assText = generateAssContent(
+                localSubs,
+                subtitleStyle,
+                req.displayWidth,
+                req.displayHeight
+              );
+              await fsp.writeFile(path.join(subTempDir, assFilename), assText, 'utf8');
+            }
 
-          onProgress({
-            percent: Math.min(99, Math.round((completedDuration / totalDuration) * 100)),
-            stage: stageLabel,
-            currentTimeSec: completedDuration,
-            totalTimeSec: totalDuration,
-          });
+            const args = buildSingleSegmentArgs({
+              sourcePath: req.sourcePath,
+              outputPath: outPath,
+              start: seg.start,
+              end: seg.end,
+              audioTrackIndex: req.audioTrackIndex,
+              audioOffsetMs: req.audioOffsetMs,
+              qualityMode: req.qualityMode,
+              outputFormat: req.outputFormat,
+              assFilename,
+            });
 
-          await this.runFfmpeg(args, (sec) => {
-            const current = Math.min(totalDuration, completedDuration + sec);
+            const stageLabel =
+              keptSegments.length > 1
+                ? `匯出片段 ${i + 1} / ${keptSegments.length}`
+                : '正在匯出新影片';
+
             onProgress({
-              percent: Math.min(99, Math.round((current / totalDuration) * 100)),
+              percent: Math.min(99, Math.round((completedDuration / totalDuration) * 100)),
               stage: stageLabel,
-              currentTimeSec: current,
+              currentTimeSec: completedDuration,
               totalTimeSec: totalDuration,
             });
-          });
 
-          completedDuration += segDur;
-          outputPaths.push(outPath);
+            await this.runFfmpeg(
+              args,
+              (sec) => {
+                const current = Math.min(totalDuration, completedDuration + sec);
+                onProgress({
+                  percent: Math.min(99, Math.round((current / totalDuration) * 100)),
+                  stage: stageLabel,
+                  currentTimeSec: current,
+                  totalTimeSec: totalDuration,
+                });
+              },
+              subTempDir
+            );
+
+            if (shouldExportSrt && localSubs.length > 0) {
+              const srtPath = outPath.replace(/\.[^.]+$/, '.srt');
+              await fsp.writeFile(srtPath, generateSrtContent(localSubs), 'utf8');
+            }
+
+            completedDuration += segDur;
+            outputPaths.push(outPath);
+          } finally {
+            if (subTempDir) {
+              await fsp.rm(subTempDir, { recursive: true, force: true }).catch(() => undefined);
+            }
+          }
         }
       } else {
         // Merge multiple segments into one new output file
         const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'clipdeck-merge-'));
         const listPath = path.join(tempDir, 'concat_list.txt');
         let completedDuration = 0;
+
+        // If any kept segment needs hardsub burning, encode all parts consistently so concat copy is seamless
+        const anyBurned =
+          shouldBurn &&
+          keptSegments.some((seg) => collectSegmentLocalSubtitles(seg, timedCues).length > 0);
+        const effectiveQuality: ExportQualityMode = anyBurned ? 'accurate' : req.qualityMode;
 
         try {
           const partPaths: string[] = [];
@@ -442,7 +497,19 @@ class ExportRunner {
               `seg_${String(i).padStart(3, '0')}.${req.outputFormat}`
             );
             partPaths.push(partPath);
-            tempFiles.push(partPath);
+
+            const localSubs = collectSegmentLocalSubtitles(seg, timedCues);
+            let assFilename: string | undefined;
+            if (shouldBurn && localSubs.length > 0) {
+              assFilename = `sub_${String(i).padStart(3, '0')}.ass`;
+              const assText = generateAssContent(
+                localSubs,
+                subtitleStyle,
+                req.displayWidth,
+                req.displayHeight
+              );
+              await fsp.writeFile(path.join(tempDir, assFilename), assText, 'utf8');
+            }
 
             const args = buildSingleSegmentArgs({
               sourcePath: req.sourcePath,
@@ -451,20 +518,25 @@ class ExportRunner {
               end: seg.end,
               audioTrackIndex: req.audioTrackIndex,
               audioOffsetMs: req.audioOffsetMs,
-              qualityMode: req.qualityMode,
+              qualityMode: effectiveQuality,
               outputFormat: req.outputFormat,
+              assFilename,
             });
 
             const stageLabel = `處理片段 ${i + 1} / ${keptSegments.length}`;
-            await this.runFfmpeg(args, (sec) => {
-              const current = Math.min(totalDuration, completedDuration + sec);
-              onProgress({
-                percent: Math.min(90, Math.round((current / totalDuration) * 90)),
-                stage: stageLabel,
-                currentTimeSec: current,
-                totalTimeSec: totalDuration,
-              });
-            });
+            await this.runFfmpeg(
+              args,
+              (sec) => {
+                const current = Math.min(totalDuration, completedDuration + sec);
+                onProgress({
+                  percent: Math.min(90, Math.round((current / totalDuration) * 90)),
+                  stage: stageLabel,
+                  currentTimeSec: current,
+                  totalTimeSec: totalDuration,
+                });
+              },
+              tempDir
+            );
             completedDuration += segDur;
           }
 
@@ -505,6 +577,15 @@ class ExportRunner {
           concatArgs.push(finalPath);
 
           await this.runFfmpeg(concatArgs);
+
+          if (shouldExportSrt) {
+            const mergedSubs = collectMergedSubtitles(keptSegments, timedCues);
+            if (mergedSubs.length > 0) {
+              const srtPath = finalPath.replace(/\.[^.]+$/, '.srt');
+              await fsp.writeFile(srtPath, generateSrtContent(mergedSubs), 'utf8');
+            }
+          }
+
           outputPaths.push(finalPath);
         } finally {
           await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);

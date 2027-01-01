@@ -43,6 +43,22 @@ export interface ClipSegment {
   end: number; // B point in seconds
   keep: boolean; // true = 保留, false = 刪除/略過
   label: string;
+  subtitleText?: string; // 該片段專屬標題/字幕（整段顯示）
+}
+
+export interface SubtitleCue {
+  id: string;
+  start: number; // original video timestamp in seconds
+  end: number; // original video timestamp in seconds
+  text: string;
+}
+
+export type SubtitleFontSize = 'sm' | 'md' | 'lg';
+export type SubtitlePosition = 'bottom' | 'center' | 'top';
+
+export interface SubtitleStyle {
+  fontSize: SubtitleFontSize;
+  position: SubtitlePosition;
 }
 
 export type ExportQualityMode = 'accurate' | 'lossless';
@@ -59,6 +75,12 @@ export interface ExportRequest {
   qualityMode: ExportQualityMode;
   outputFormat: ExportOutputFormat;
   multiMode: ExportMultiMode;
+  subtitles?: SubtitleCue[];
+  subtitleStyle?: SubtitleStyle;
+  burnSubtitles?: boolean; // true = 燒錄硬字幕進畫面
+  exportSrt?: boolean; // true = 順便另存 .srt 字幕檔
+  displayWidth?: number;
+  displayHeight?: number;
 }
 
 export interface ExportProgress {
@@ -85,6 +107,7 @@ export interface PreviewSession {
 export interface ClipDeckAPI {
   selectFolder: () => Promise<string | null>;
   selectOutputFolder: (defaultPath?: string) => Promise<string | null>;
+  importSrtFile: () => Promise<{ filePath: string; cues: SubtitleCue[] } | null>;
   scanFolder: (folderPath: string) => Promise<VideoFileEntry[]>;
   probeVideo: (filePath: string) => Promise<VideoMetadata>;
   preparePreview: (filePath: string) => Promise<PreviewSession>;

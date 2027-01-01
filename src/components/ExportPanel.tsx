@@ -17,6 +17,9 @@ interface ExportPanelProps {
   outputFormat: ExportOutputFormat;
   multiMode: ExportMultiMode;
   keptCount: number;
+  hasAnySubtitles: boolean;
+  burnSubtitles: boolean;
+  exportSrt: boolean;
   progress: ExportProgress | null;
   lastResult: ExportResult | null;
   onChangeBaseName: (name: string) => void;
@@ -24,6 +27,8 @@ interface ExportPanelProps {
   onChangeQualityMode: (mode: ExportQualityMode) => void;
   onChangeOutputFormat: (fmt: ExportOutputFormat) => void;
   onChangeMultiMode: (mode: ExportMultiMode) => void;
+  onToggleBurnSubtitles: () => void;
+  onToggleExportSrt: () => void;
   onExport: () => void;
   onCancelExport: () => void;
   onRevealFile: (filePath: string) => void;
@@ -38,6 +43,9 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
   outputFormat,
   multiMode,
   keptCount,
+  hasAnySubtitles,
+  burnSubtitles,
+  exportSrt,
   progress,
   lastResult,
   onChangeBaseName,
@@ -45,6 +53,8 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
   onChangeQualityMode,
   onChangeOutputFormat,
   onChangeMultiMode,
+  onToggleBurnSubtitles,
+  onToggleExportSrt,
   onExport,
   onCancelExport,
   onRevealFile,
@@ -132,6 +142,41 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Subtitle Export Direct Toggles */}
+      {hasAnySubtitles && (
+        <div className="space-y-1">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              disabled={disabled || exporting}
+              onClick={onToggleBurnSubtitles}
+              className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                burnSubtitles
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                  : 'bg-surface-800 text-slate-400 border-surface-700 hover:text-slate-200'
+              }`}
+            >
+              {burnSubtitles ? '✓ 燒錄硬字幕' : '不燒錄硬字幕'}
+            </button>
+            <button
+              disabled={disabled || exporting}
+              onClick={onToggleExportSrt}
+              className={`px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                exportSrt
+                  ? 'bg-accent-600/25 text-accent-300 border-accent-500/50'
+                  : 'bg-surface-800 text-slate-400 border-surface-700 hover:text-slate-200'
+              }`}
+            >
+              {exportSrt ? '✓ 另存 .srt 檔' : '順便另存 .srt'}
+            </button>
+          </div>
+          {burnSubtitles && qualityMode === 'lossless' && (
+            <p className="text-[10px] text-amber-300/90">
+              * 含硬字幕燒錄時，該段將自動以精準模式重編碼以確保字幕顯示
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Output filename & folder */}
       <div className="space-y-1.5">

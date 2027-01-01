@@ -5,6 +5,7 @@ const api: ClipDeckAPI = {
   selectFolder: () => ipcRenderer.invoke('dialog:selectFolder'),
   selectOutputFolder: (defaultPath?: string) =>
     ipcRenderer.invoke('dialog:selectOutputFolder', defaultPath),
+  importSrtFile: () => ipcRenderer.invoke('dialog:importSrt'),
   scanFolder: (folderPath: string) => ipcRenderer.invoke('folder:scan', folderPath),
   probeVideo: (filePath: string) => ipcRenderer.invoke('video:probe', filePath),
   preparePreview: (filePath: string) => ipcRenderer.invoke('video:preparePreview', filePath),

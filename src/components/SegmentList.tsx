@@ -11,6 +11,7 @@ interface SegmentListProps {
   onRemoveSegment: (id: string) => void;
   onPlaySegment: (seg: ClipSegment) => void;
   onLoadSegmentToAB: (seg: ClipSegment) => void;
+  onUpdateSubtitle: (id: string, subtitleText: string) => void;
   onToggleSequencePreview: () => void;
   onClearAll: () => void;
 }
@@ -23,6 +24,7 @@ export const SegmentList: React.FC<SegmentListProps> = ({
   onRemoveSegment,
   onPlaySegment,
   onLoadSegmentToAB,
+  onUpdateSubtitle,
   onToggleSequencePreview,
   onClearAll,
 }) => {
@@ -30,12 +32,12 @@ export const SegmentList: React.FC<SegmentListProps> = ({
   const keptDuration = keptSegments.reduce((acc, s) => acc + Math.max(0, s.end - s.start), 0);
 
   return (
-    <section className="flex-1 min-h-0 flex flex-col border-b border-surface-700/80">
+    <section className="flex-1 min-h-0 flex flex-col">
       <div className="p-3 pb-2 space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
             <ListVideo className="w-3.5 h-3.5 text-emerald-400" />
-            <span>多段剪輯清單</span>
+            <span>保留 / 刪除片段</span>
           </h3>
           <div className="flex items-center gap-2 text-[11px]">
             <span className="text-emerald-400 font-medium">
@@ -81,7 +83,7 @@ export const SegmentList: React.FC<SegmentListProps> = ({
           <div className="text-center py-6 px-3 text-[11px] text-slate-500 bg-surface-950/50 rounded-lg border border-dashed border-surface-700 leading-relaxed">
             拖曳時間軸 A / B 範圍後
             <br />
-            按「加入片段」可累積多段並依序預覽
+            按「加入片段」可累積多段並直接輸入片段字幕
             <br />
             <span className="text-slate-400">（若未加入清單，匯出時將直接剪輯目前 A→B）</span>
           </div>
@@ -91,7 +93,7 @@ export const SegmentList: React.FC<SegmentListProps> = ({
             return (
               <div
                 key={seg.id}
-                className={`p-2 rounded-lg border transition-colors ${
+                className={`p-2 rounded-lg border space-y-1.5 transition-colors ${
                   isPlayingThis
                     ? 'bg-emerald-500/15 border-emerald-400'
                     : seg.keep
@@ -124,7 +126,16 @@ export const SegmentList: React.FC<SegmentListProps> = ({
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1 mt-1.5">
+                {/* Direct per-segment subtitle input */}
+                <input
+                  type="text"
+                  value={seg.subtitleText ?? ''}
+                  onChange={(e) => onUpdateSubtitle(seg.id, e.target.value)}
+                  placeholder="此片段專屬字幕（選填，整段顯示）..."
+                  className="w-full px-2 py-1 text-[11px] rounded bg-surface-950 border border-surface-700/90 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-accent-500"
+                />
+
+                <div className="flex items-center gap-1">
                   <button
                     onClick={() => onPlaySegment(seg)}
                     className="flex-1 py-1 rounded bg-surface-800 hover:bg-surface-700 text-[11px] text-slate-200 flex items-center justify-center gap-1"

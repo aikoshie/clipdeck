@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, Loader2, Monitor, Smartphone, Square as SquareIcon } from 'lucide-react';
+import {
+  Captions,
+  Film,
+  ListVideo,
+  Loader2,
+  Monitor,
+  Smartphone,
+  Square as SquareIcon,
+} from 'lucide-react';
 import {
   ClipSegment,
   ExportMultiMode,
@@ -8,6 +16,8 @@ import {
   ExportQualityMode,
   ExportResult,
   PreviewSession,
+  SubtitleCue,
+  SubtitleStyle,
   VideoFileEntry,
   VideoMetadata,
 } from '@shared/types';
@@ -16,10 +26,12 @@ import { Timeline } from './components/Timeline';
 import { TransportBar } from './components/TransportBar';
 import { AudioSyncPanel } from './components/AudioSyncPanel';
 import { SegmentList } from './components/SegmentList';
+import { SubtitlePanel } from './components/SubtitlePanel';
 import { ExportPanel } from './components/ExportPanel';
 import { clamp } from './utils/time';
 
 type PlaybackMode = 'normal' | 'ab' | 'single-segment' | 'sequence';
+type RightWorkbenchTab = 'segments' | 'subtitles';
 
 function dirnameOf(filePath: string): string {
   const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
@@ -57,6 +69,16 @@ export const App: React.FC = () => {
   const [activePreviewSegmentId, setActivePreviewSegmentId] = useState<string | null>(null);
   const sequenceIndexRef = useRef<number>(0);
 
+  // Subtitle state
+  const [rightTab, setRightTab] = useState<RightWorkbenchTab>('segments');
+  const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>({
+    fontSize: 'md',
+    position: 'bottom',
+  });
+  const [burnSubtitles, setBurnSubtitles] = useState(true);
+  const [exportSrt, setExportSrt] = useState(false);
+
   // Audio track & A/V sync state
   const [selectedTrackIndex, setSelectedTrackIndex] = useState(0);
   const [audioOffsetMs, setAudioOffsetMs] = useState(0);
@@ -72,6 +94,30 @@ export const App: React.FC = () => {
   const [lastExportResult, setLastExportResult] = useState<ExportResult | null>(null);
 
   const keptSegments = useMemo(() => segments.filter((s) => s.keep), [segments]);
+
+  const hasAnySubtitles = useMemo(() => {
+    const hasSegSub = segments.some((s) => s.keep && Boolean(s.subtitleText?.trim()));
+    const hasTimedSub = subtitleCues.some((c) => Boolean(c.text.trim()));
+    return hasSegSub || hasTimedSub;
+  }, [segments, subtitleCues]);
+
+  // Live preview subtitle lines at currentTime
+  const activeSubtitleLines = useMemo(() => {
+    const lines: string[] = [];
+    for (const seg of keptSegments) {
+      const txt = seg.subtitleText?.trim();
+      if (txt && currentTime >= seg.start && currentTime <= seg.end) {
+        lines.push(txt);
+      }
+    }
+    for (const cue of subtitleCues) {
+      const txt = cue.text.trim();
+      if (txt && currentTime >= cue.start && currentTime <= cue.end) {
+        lines.push(txt);
+      }
+    }
+    return lines;
+  }, [keptSegments, subtitleCues, currentTime]);
 
   const hasAudio = (metadata?.audioTracks.length ?? 0) > 0;
   const useExternalAudio = Boolean(
@@ -187,6 +233,7 @@ export const App: React.FC = () => {
     setPlaybackMode('normal');
     setActivePreviewSegmentId(null);
     setSegments([]);
+    setSubtitleCues([]);
     setAudioOffsetMs(0);
     setSelectedTrackIndex(0);
     setLastExportResult(null);
@@ -444,6 +491,49 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [preview, togglePlay, handleSetA, handleSetB, handlePlayAB, handleAddSegment, stepSeconds]);
 
+  // Subtitle handlers
+  const handleAddCueFromAB = useCallback(() => {
+    if (pointB <= pointA + 0.05) return;
+    const newCue: SubtitleCue = {
+      id: `cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      start: pointA,
+      end: pointB,
+      text: '',
+    };
+    setSubtitleCues((prev) => [...prev, newCue].sort((a, b) => a.start - b.start));
+  }, [pointA, pointB]);
+
+  const handleAddCueAtCurrent = useCallback(() => {
+    const start = clamp(currentTime, 0, Math.max(0, duration - 0.2));
+    const end = clamp(start + 3, start + 0.2, Math.max(start + 0.2, duration));
+    const newCue: SubtitleCue = {
+      id: `cue-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      start,
+      end,
+      text: '',
+    };
+    setSubtitleCues((prev) => [...prev, newCue].sort((a, b) => a.start - b.start));
+  }, [currentTime, duration]);
+
+  const handleImportSrt = useCallback(async () => {
+    if (!window.clipdeck) return;
+    const res = await window.clipdeck.importSrtFile();
+    if (!res || res.cues.length === 0) return;
+    setSubtitleCues((prev) => [...prev, ...res.cues].sort((a, b) => a.start - b.start));
+  }, []);
+
+  const handleUpdateCue = useCallback((id: string, patch: Partial<SubtitleCue>) => {
+    setSubtitleCues((prev) =>
+      prev
+        .map((c) => (c.id === id ? { ...c, ...patch } : c))
+        .sort((a, b) => a.start - b.start)
+    );
+  }, []);
+
+  const handleRemoveCue = useCallback((id: string) => {
+    setSubtitleCues((prev) => prev.filter((c) => c.id !== id));
+  }, []);
+
   // Export handler
   const handlePickOutputDir = useCallback(async () => {
     if (!window.clipdeck) return;
@@ -484,6 +574,12 @@ export const App: React.FC = () => {
         qualityMode,
         outputFormat,
         multiMode,
+        subtitles: subtitleCues,
+        subtitleStyle,
+        burnSubtitles,
+        exportSrt,
+        displayWidth: metadata.displayWidth,
+        displayHeight: metadata.displayHeight,
       });
       setLastExportResult(res);
 
@@ -516,6 +612,10 @@ export const App: React.FC = () => {
     qualityMode,
     outputFormat,
     multiMode,
+    subtitleCues,
+    subtitleStyle,
+    burnSubtitles,
+    exportSrt,
     rootFolder,
     scanFolderPath,
   ]);
@@ -636,6 +736,35 @@ export const App: React.FC = () => {
                   {playbackMode === 'ab' ? '正在播放 A → B 範圍' : '正在依序預覽保留片段'}
                 </div>
               )}
+
+              {/* Live Subtitle Preview Overlay */}
+              {activeSubtitleLines.length > 0 && (
+                <div
+                  className={`pointer-events-none absolute inset-x-6 flex flex-col items-center text-center z-10 ${
+                    subtitleStyle.position === 'top'
+                      ? 'top-8'
+                      : subtitleStyle.position === 'center'
+                        ? 'top-1/2 -translate-y-1/2'
+                        : 'bottom-8'
+                  }`}
+                >
+                  <div
+                    className={`px-3 py-1 rounded bg-black/55 text-white font-bold whitespace-pre-wrap leading-snug shadow-lg ${
+                      subtitleStyle.fontSize === 'sm'
+                        ? 'text-sm'
+                        : subtitleStyle.fontSize === 'lg'
+                          ? 'text-2xl'
+                          : 'text-lg'
+                    }`}
+                    style={{
+                      textShadow:
+                        '0 1px 4px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.95)',
+                    }}
+                  >
+                    {activeSubtitleLines.join('\n')}
+                  </div>
+                </div>
+              )}
             </>
           ) : (
             <div className="text-center space-y-2 text-slate-500">
@@ -688,8 +817,8 @@ export const App: React.FC = () => {
         </div>
       </main>
 
-      {/* Right Panel: Audio Track + A/V Sync + Multi-Segment List + Export (All visible, zero dropdowns) */}
-      <aside className="w-[340px] shrink-0 bg-surface-900 border-l border-surface-700/80 flex flex-col h-full">
+      {/* Right Panel: Audio Track + A/V Sync + Segments/Subtitles Workbench + Export */}
+      <aside className="w-[356px] shrink-0 bg-surface-900 border-l border-surface-700/80 flex flex-col h-full">
         <AudioSyncPanel
           audioTracks={metadata?.audioTracks ?? []}
           selectedTrackIndex={selectedTrackIndex}
@@ -699,27 +828,79 @@ export const App: React.FC = () => {
           onChangeOffset={setAudioOffsetMs}
         />
 
-        <SegmentList
-          segments={segments}
-          activePreviewSegmentId={activePreviewSegmentId}
-          isSequencePreviewing={playbackMode === 'sequence' && isPlaying}
-          onToggleKeep={(id) =>
-            setSegments((prev) =>
-              prev.map((s) => (s.id === id ? { ...s, keep: !s.keep } : s))
-            )
-          }
-          onRemoveSegment={(id) =>
-            setSegments((prev) => prev.filter((s) => s.id !== id))
-          }
-          onPlaySegment={handlePlaySegment}
-          onLoadSegmentToAB={(seg) => {
-            setPointA(seg.start);
-            setPointB(seg.end);
-            seekTo(seg.start);
-          }}
-          onToggleSequencePreview={handleToggleSequencePreview}
-          onClearAll={() => setSegments([])}
-        />
+        {/* Direct 1-click Switcher: Segments vs Timed Subtitles (zero dropdowns) */}
+        <div className="px-3 pt-2.5 pb-1.5 border-b border-surface-700/80 bg-surface-900/80 shrink-0">
+          <div className="grid grid-cols-2 gap-1 bg-surface-950 p-0.5 rounded-lg border border-surface-700">
+            <button
+              onClick={() => setRightTab('segments')}
+              className={`py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                rightTab === 'segments'
+                  ? 'bg-surface-700 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ListVideo className="w-3.5 h-3.5 text-emerald-400" />
+              <span>多段剪輯 ({segments.length})</span>
+            </button>
+            <button
+              onClick={() => setRightTab('subtitles')}
+              className={`py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                rightTab === 'subtitles'
+                  ? 'bg-surface-700 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Captions className="w-3.5 h-3.5 text-accent-400" />
+              <span>時間軸字幕 ({subtitleCues.length})</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 flex flex-col border-b border-surface-700/80">
+          {rightTab === 'segments' ? (
+            <SegmentList
+              segments={segments}
+              activePreviewSegmentId={activePreviewSegmentId}
+              isSequencePreviewing={playbackMode === 'sequence' && isPlaying}
+              onToggleKeep={(id) =>
+                setSegments((prev) =>
+                  prev.map((s) => (s.id === id ? { ...s, keep: !s.keep } : s))
+                )
+              }
+              onRemoveSegment={(id) =>
+                setSegments((prev) => prev.filter((s) => s.id !== id))
+              }
+              onPlaySegment={handlePlaySegment}
+              onLoadSegmentToAB={(seg) => {
+                setPointA(seg.start);
+                setPointB(seg.end);
+                seekTo(seg.start);
+              }}
+              onUpdateSubtitle={(id, subtitleText) =>
+                setSegments((prev) =>
+                  prev.map((s) => (s.id === id ? { ...s, subtitleText } : s))
+                )
+              }
+              onToggleSequencePreview={handleToggleSequencePreview}
+              onClearAll={() => setSegments([])}
+            />
+          ) : (
+            <SubtitlePanel
+              cues={subtitleCues}
+              style={subtitleStyle}
+              currentTime={currentTime}
+              disabled={!preview || loadingVideo}
+              onChangeStyle={setSubtitleStyle}
+              onAddCueFromAB={handleAddCueFromAB}
+              onAddCueAtCurrent={handleAddCueAtCurrent}
+              onImportSrt={handleImportSrt}
+              onUpdateCue={handleUpdateCue}
+              onRemoveCue={handleRemoveCue}
+              onClearCues={() => setSubtitleCues([])}
+              onSeekTo={seekTo}
+            />
+          )}
+        </div>
 
         <ExportPanel
           disabled={!preview || loadingVideo}
@@ -730,6 +911,9 @@ export const App: React.FC = () => {
           outputFormat={outputFormat}
           multiMode={multiMode}
           keptCount={segments.length > 0 ? keptSegments.length : 1}
+          hasAnySubtitles={hasAnySubtitles}
+          burnSubtitles={burnSubtitles}
+          exportSrt={exportSrt}
           progress={exportProgress}
           lastResult={lastExportResult}
           onChangeBaseName={setBaseName}
@@ -737,6 +921,8 @@ export const App: React.FC = () => {
           onChangeQualityMode={setQualityMode}
           onChangeOutputFormat={setOutputFormat}
           onChangeMultiMode={setMultiMode}
+          onToggleBurnSubtitles={() => setBurnSubtitles((v) => !v)}
+          onToggleExportSrt={() => setExportSrt((v) => !v)}
           onExport={handleExport}
           onCancelExport={handleCancelExport}
           onRevealFile={handleRevealFile}
