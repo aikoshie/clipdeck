@@ -73,7 +73,10 @@ export const App: React.FC = () => {
   const [rightTab, setRightTab] = useState<RightWorkbenchTab>('segments');
   const [subtitleCues, setSubtitleCues] = useState<SubtitleCue[]>([]);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>({
-    fontSize: 'md',
+    fontSizePx: 48,
+    fontPreset: 'hei',
+    customFontName: '',
+    bold: true,
     position: 'bottom',
   });
   const [burnSubtitles, setBurnSubtitles] = useState(true);
@@ -749,14 +752,19 @@ export const App: React.FC = () => {
                   }`}
                 >
                   <div
-                    className={`px-3 py-1 rounded bg-black/55 text-white font-bold whitespace-pre-wrap leading-snug shadow-lg ${
-                      subtitleStyle.fontSize === 'sm'
-                        ? 'text-sm'
-                        : subtitleStyle.fontSize === 'lg'
-                          ? 'text-2xl'
-                          : 'text-lg'
-                    }`}
+                    className="px-3 py-1 rounded bg-black/55 text-white whitespace-pre-wrap leading-snug shadow-lg"
                     style={{
+                      fontSize: `${Math.max(12, Math.round(subtitleStyle.fontSizePx * 0.42))}px`,
+                      fontWeight: subtitleStyle.bold ? 700 : 400,
+                      fontFamily: subtitleStyle.customFontName?.trim()
+                        ? `"${subtitleStyle.customFontName.trim()}", "PingFang TC", "Microsoft JhengHei", sans-serif`
+                        : subtitleStyle.fontPreset === 'serif'
+                          ? '"Songti TC", "PMingLiU", "Noto Serif TC", serif'
+                          : subtitleStyle.fontPreset === 'kai'
+                            ? '"Kaiti TC", "DFKai-SB", "BiauKai", serif'
+                            : subtitleStyle.fontPreset === 'round'
+                              ? '"Yuanti TC", "Microsoft JhengHei UI", "PingFang TC", sans-serif'
+                              : '"PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif',
                       textShadow:
                         '0 1px 4px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.95)',
                     }}

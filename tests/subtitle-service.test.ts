@@ -73,29 +73,45 @@ describe('subtitle-service', () => {
     expect(srt).toContain('00:00:05,000 --> 00:00:11,000\n第二段');
   });
 
-  it('generates platform-aware ASS content with proper font and alignment', () => {
+  it('generates platform-aware ASS content with chosen font family, custom font, bold, and numeric size', () => {
     const assMac = generateAssContent(
       [{ start: 0, end: 3.5, text: '測試\n換行' }],
-      { fontSize: 'lg', position: 'top' },
+      { fontSizePx: 64, fontPreset: 'kai', bold: true, position: 'top' },
       1080,
       1920,
       'darwin'
     );
     expect(assMac).toContain('PlayResX: 1080');
     expect(assMac).toContain('PlayResY: 1920');
-    expect(assMac).toContain('PingFang TC');
+    expect(assMac).toContain('Style: Default,Kaiti TC,64,');
     expect(assMac).toContain(',8,'); // top alignment
     expect(assMac).toContain('測試\\N換行');
 
     const assWin = generateAssContent(
       [{ start: 0, end: 2, text: 'Windows 字幕' }],
-      { fontSize: 'md', position: 'bottom' },
+      { fontSizePx: 48, fontPreset: 'serif', bold: false, position: 'bottom' },
       1920,
       1080,
       'win32'
     );
-    expect(assWin).toContain('Microsoft JhengHei');
+    expect(assWin).toContain('Style: Default,PMingLiU,48,');
     expect(assWin).toContain(',2,'); // bottom alignment
+
+    const assCustom = generateAssContent(
+      [{ start: 0, end: 2, text: '自訂字體' }],
+      {
+        fontSizePx: 72,
+        fontPreset: 'hei',
+        customFontName: 'GenSenRounded TW',
+        bold: true,
+        position: 'center',
+      },
+      1920,
+      1080,
+      'darwin'
+    );
+    expect(assCustom).toContain('Style: Default,GenSenRounded TW,72,');
+    expect(assCustom).toContain(',5,'); // center alignment
   });
 
   it('forces libx264 re-encode and adds -vf ass= when assFilename is passed even in lossless mode', () => {

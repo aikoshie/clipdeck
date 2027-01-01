@@ -53,11 +53,14 @@ export interface SubtitleCue {
   text: string;
 }
 
-export type SubtitleFontSize = 'sm' | 'md' | 'lg';
+export type SubtitleFontPreset = 'hei' | 'serif' | 'kai' | 'round';
 export type SubtitlePosition = 'bottom' | 'center' | 'top';
 
 export interface SubtitleStyle {
-  fontSize: SubtitleFontSize;
+  fontSizePx: number; // 20..96 (scaled relative to 1080p short edge)
+  fontPreset: SubtitleFontPreset;
+  customFontName?: string; // optional system font name override
+  bold: boolean;
   position: SubtitlePosition;
 }
 

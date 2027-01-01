@@ -1,4 +1,4 @@
-import { ClipSegment, SubtitleCue, SubtitleStyle } from '../shared/types';
+import { ClipSegment, SubtitleCue, SubtitleFontPreset, SubtitleStyle } from '../shared/types';
 
 export interface LocalSubtitleEntry {
   start: number; // relative to clipped segment/output start (seconds)
@@ -176,10 +176,56 @@ function escapeAssText(text: string): string {
     .replace(/\r?\n/g, '\\N');
 }
 
-function defaultCjkFontForPlatform(platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'darwin') return 'PingFang TC';
-  if (platform === 'win32') return 'Microsoft JhengHei';
-  return 'Noto Sans CJK TC';
+export function resolveAssFontName(
+  preset: SubtitleFontPreset,
+  customFontName?: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const custom = customFontName?.trim();
+  if (custom) {
+    // Strip commas so ASS Style field columns are never broken
+    return custom.replace(/,/g, '');
+  }
+
+  if (platform === 'darwin') {
+    switch (preset) {
+      case 'serif':
+        return 'Songti TC';
+      case 'kai':
+        return 'Kaiti TC';
+      case 'round':
+        return 'Yuanti TC';
+      case 'hei':
+      default:
+        return 'PingFang TC';
+    }
+  }
+
+  if (platform === 'win32') {
+    switch (preset) {
+      case 'serif':
+        return 'PMingLiU';
+      case 'kai':
+        return 'DFKai-SB';
+      case 'round':
+        return 'Microsoft JhengHei UI';
+      case 'hei':
+      default:
+        return 'Microsoft JhengHei';
+    }
+  }
+
+  switch (preset) {
+    case 'serif':
+      return 'Noto Serif CJK TC';
+    case 'kai':
+      return 'AR PL UKai TW';
+    case 'round':
+      return 'Noto Sans CJK TC';
+    case 'hei':
+    default:
+      return 'Noto Sans CJK TC';
+  }
 }
 
 /**
@@ -188,7 +234,12 @@ function defaultCjkFontForPlatform(platform: NodeJS.Platform = process.platform)
  */
 export function generateAssContent(
   entries: LocalSubtitleEntry[],
-  style: SubtitleStyle = { fontSize: 'md', position: 'bottom' },
+  style: SubtitleStyle = {
+    fontSizePx: 48,
+    fontPreset: 'hei',
+    bold: true,
+    position: 'bottom',
+  },
   displayWidth = 1920,
   displayHeight = 1080,
   platform: NodeJS.Platform = process.platform
@@ -197,13 +248,15 @@ export function generateAssContent(
   const playResY = Math.max(320, Math.round(displayHeight || 1080));
   const minSide = Math.min(playResX, playResY);
 
-  const fontScale = style.fontSize === 'sm' ? 0.042 : style.fontSize === 'lg' ? 0.068 : 0.054;
-  const fontSize = Math.max(20, Math.round(minSide * fontScale));
+  // Scale user's chosen fontSizePx (defined on a 1080p short-edge baseline) to actual video resolution
+  const basePx = Math.max(16, Math.min(120, Number(style.fontSizePx) || 48));
+  const fontSize = Math.max(18, Math.round((basePx / 1080) * minSide));
   const outline = Math.max(2, Math.round(fontSize * 0.07));
   const marginV = Math.max(28, Math.round(playResY * 0.06));
   const marginLR = Math.max(24, Math.round(playResX * 0.05));
   const alignment = style.position === 'top' ? 8 : style.position === 'center' ? 5 : 2;
-  const fontName = defaultCjkFontForPlatform(platform);
+  const boldFlag = style.bold === false ? 0 : 1;
+  const fontName = resolveAssFontName(style.fontPreset, style.customFontName, platform);
 
   const header = [
     '[Script Info]',
@@ -215,7 +268,7 @@ export function generateAssContent(
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H96000000,1,0,0,0,100,100,0,0,1,${outline},1,${alignment},${marginLR},${marginLR},${marginV},1`,
+    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H96000000,${boldFlag},0,0,0,100,100,0,0,1,${outline},1,${alignment},${marginLR},${marginLR},${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',

@@ -386,7 +386,12 @@ class ExportRunner {
     const totalDuration = keptSegments.reduce((acc, seg) => acc + (seg.end - seg.start), 0);
     const outputPaths: string[] = [];
     const timedCues = req.subtitles ?? [];
-    const subtitleStyle = req.subtitleStyle ?? { fontSize: 'md', position: 'bottom' };
+    const subtitleStyle = req.subtitleStyle ?? {
+      fontSizePx: 48,
+      fontPreset: 'hei',
+      bold: true,
+      position: 'bottom',
+    };
     const shouldBurn = req.burnSubtitles !== false;
     const shouldExportSrt = Boolean(req.exportSrt);
 
