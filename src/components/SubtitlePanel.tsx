@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Captions, Plus, FileUp, Trash2, Play, Clock } from 'lucide-react';
 import {
   SubtitleCue,
@@ -6,7 +6,80 @@ import {
   SubtitlePosition,
   SubtitleStyle,
 } from '@shared/types';
-import { formatTime } from '../utils/time';
+import { formatTime, parseTimeInput } from '../utils/time';
+
+interface TimeEditBoxProps {
+  value: number;
+  label: string;
+  onCommit: (seconds: number) => void;
+  onSnapCurrent: () => void;
+}
+
+const TimeEditBox: React.FC<TimeEditBoxProps> = ({
+  value,
+  label,
+  onCommit,
+  onSnapCurrent,
+}) => {
+  const [draft, setDraft] = useState(formatTime(value));
+
+  useEffect(() => {
+    setDraft(formatTime(value));
+  }, [value]);
+
+  const commit = () => {
+    const parsed = parseTimeInput(draft);
+    if (parsed !== null) {
+      onCommit(parsed);
+    } else {
+      setDraft(formatTime(value));
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1 bg-surface-950 rounded px-1.5 py-0.5 border border-surface-700/80">
+      <span className="text-[10px] text-slate-500">{label}</span>
+      <button
+        type="button"
+        onClick={() => onCommit(Math.max(0, value - 0.2))}
+        title="提早 0.2 秒"
+        className="text-[10px] text-slate-400 hover:text-white px-0.5"
+      >
+        -
+      </button>
+      <input
+        type="text"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commit();
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+        title="可直接手動輸入時間（例如 01:12.5 或 72.5）"
+        className="w-[54px] bg-transparent text-[11px] font-mono text-slate-100 text-center focus:outline-none focus:text-accent-300"
+      />
+      <button
+        type="button"
+        onClick={() => onCommit(value + 0.2)}
+        title="延後 0.2 秒"
+        className="text-[10px] text-slate-400 hover:text-white px-0.5"
+      >
+        +
+      </button>
+      <button
+        type="button"
+        onClick={onSnapCurrent}
+        title="套用目前播放時間"
+        className="text-[10px] text-accent-400 hover:text-accent-300 pl-0.5 border-l border-surface-700"
+      >
+        目前
+      </button>
+    </div>
+  );
+};
 
 interface SubtitlePanelProps {
   cues: SubtitleCue[];
@@ -259,46 +332,52 @@ export const SubtitlePanel: React.FC<SubtitlePanelProps> = ({
                 <div className="flex items-center justify-between gap-1 text-[11px]">
                   <button
                     onClick={() => onSeekTo(cue.start)}
-                    title="跳轉到此句開頭"
-                    className="flex items-center gap-1 font-mono text-slate-200 hover:text-accent-300"
+                    title="跳轉到此句開頭預覽"
+                    className="flex items-center gap-1 font-semibold text-slate-200 hover:text-accent-300"
                   >
                     <Play className="w-3 h-3 text-accent-400" />
-                    <span>
-                      #{idx + 1} {formatTime(cue.start)} → {formatTime(cue.end)}
-                    </span>
+                    <span>字幕 #{idx + 1}</span>
                   </button>
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() =>
-                        onUpdateCue(cue.id, {
-                          start: Math.min(currentTime, Math.max(0, cue.end - 0.2)),
-                        })
-                      }
-                      title="將目前時間設為此句起點"
-                      className="px-1.5 py-0.5 rounded bg-surface-800 hover:bg-surface-700 text-[10px] text-slate-300"
-                    >
-                      設起點
-                    </button>
-                    <button
-                      onClick={() =>
-                        onUpdateCue(cue.id, {
-                          end: Math.max(currentTime, cue.start + 0.2),
-                        })
-                      }
-                      title="將目前時間設為此句終點"
-                      className="px-1.5 py-0.5 rounded bg-surface-800 hover:bg-surface-700 text-[10px] text-slate-300"
-                    >
-                      設終點
-                    </button>
-                    <button
-                      onClick={() => onRemoveCue(cue.id)}
-                      title="刪除此句字幕"
-                      className="p-0.5 rounded text-slate-400 hover:text-rose-300"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => onRemoveCue(cue.id)}
+                    title="刪除此句字幕"
+                    className="p-0.5 rounded text-slate-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Direct manual start/end time correction */}
+                <div className="flex flex-wrap items-center gap-1">
+                  <TimeEditBox
+                    label="起"
+                    value={cue.start}
+                    onCommit={(sec) =>
+                      onUpdateCue(cue.id, {
+                        start: Math.min(sec, Math.max(0, cue.end - 0.1)),
+                      })
+                    }
+                    onSnapCurrent={() =>
+                      onUpdateCue(cue.id, {
+                        start: Math.min(currentTime, Math.max(0, cue.end - 0.1)),
+                      })
+                    }
+                  />
+                  <TimeEditBox
+                    label="迄"
+                    value={cue.end}
+                    onCommit={(sec) =>
+                      onUpdateCue(cue.id, {
+                        end: Math.max(sec, cue.start + 0.1),
+                      })
+                    }
+                    onSnapCurrent={() =>
+                      onUpdateCue(cue.id, {
+                        end: Math.max(currentTime, cue.start + 0.1),
+                      })
+                    }
+                  />
                 </div>
 
                 <textarea

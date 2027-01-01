@@ -27,3 +27,28 @@ export function formatFileSize(bytes: number): string {
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
+
+/**
+ * Parses user-typed time strings such as "12.5", "01:23.4", "1:02:03.5" into seconds.
+ */
+export function parseTimeInput(raw: string): number | null {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!cleaned) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    const val = Number(cleaned);
+    return Number.isFinite(val) ? val : null;
+  }
+
+  const parts = cleaned.split(':');
+  if (parts.length === 2 || parts.length === 3) {
+    const nums = parts.map((p) => Number(p));
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+    if (parts.length === 2) {
+      return nums[0] * 60 + nums[1];
+    }
+    return nums[0] * 3600 + nums[1] * 60 + nums[2];
+  }
+
+  return null;
+}
