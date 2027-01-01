@@ -28,4 +28,4 @@ mac:
         - arm64
         - x64
 dmg:
-  title: ClipDeck
+  title: ClipDeck-${arch}
