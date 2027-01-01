@@ -9,6 +9,17 @@ files:
 asarUnpack:
   - node_modules/ffmpeg-static/**/*
   - node_modules/ffprobe-static/**/*
+fileAssociations:
+  - ext: mp4
+    name: MP4 Video
+    description: MPEG-4 Video File
+    mimeType: video/mp4
+    role: Editor
+  - ext: mkv
+    name: MKV Video
+    description: Matroska Video File
+    mimeType: video/x-matroska
+    role: Editor
 win:
   target:
     - target: nsis

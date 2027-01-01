@@ -118,5 +118,7 @@ export interface ClipDeckAPI {
   exportClips: (req: ExportRequest) => Promise<ExportResult>;
   cancelExport: () => Promise<void>;
   revealInFolder: (filePath: string) => Promise<void>;
+  getInitialFile: () => Promise<string | null>;
+  onOpenExternalFile: (callback: (filePath: string) => void) => () => void;
   onExportProgress: (callback: (progress: ExportProgress) => void) => () => void;
 }

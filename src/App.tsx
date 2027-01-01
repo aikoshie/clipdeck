@@ -269,6 +269,60 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Handle video opened externally from macOS Finder / Windows Explorer (default player launch)
+  const handleOpenExternalFile = useCallback(
+    async (filePath: string) => {
+      if (!window.clipdeck || !filePath) return;
+      const folder = dirnameOf(filePath);
+      if (folder) {
+        setRootFolder(folder);
+        setScanning(true);
+        try {
+          const scanned = await window.clipdeck.scanFolder(folder);
+          setFiles(scanned);
+          const matched = scanned.find((f) => f.path === filePath);
+          if (matched) {
+            await handleSelectFile(matched);
+            return;
+          }
+        } finally {
+          setScanning(false);
+        }
+      }
+
+      // Fallback if file wasn't in scanned list
+      const name = filePath.slice(Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1);
+      const ext = name.toLowerCase().endsWith('.mkv') ? 'mkv' : 'mp4';
+      await handleSelectFile({
+        id: filePath,
+        name,
+        path: filePath,
+        relativeFolder: '.',
+        extension: ext,
+        sizeBytes: 0,
+        modifiedMs: Date.now(),
+      });
+    },
+    [handleSelectFile]
+  );
+
+  useEffect(() => {
+    if (!window.clipdeck) return;
+    let active = true;
+    window.clipdeck.getInitialFile().then((initialPath) => {
+      if (active && initialPath) {
+        handleOpenExternalFile(initialPath);
+      }
+    });
+    const unsubscribe = window.clipdeck.onOpenExternalFile((filePath) => {
+      handleOpenExternalFile(filePath);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [handleOpenExternalFile]);
+
   // Seek helper
   const seekTo = useCallback(
     (time: number) => {

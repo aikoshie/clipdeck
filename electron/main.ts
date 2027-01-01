@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import { ExportOutputFormat, ExportRequest } from '../shared/types';
@@ -9,6 +10,70 @@ import { parseSrtContent } from './subtitle-service';
 
 let mainWindow: BrowserWindow | null = null;
 const mediaServer = new LocalMediaServer();
+let pendingOpenFilePath: string | null = null;
+
+const SUPPORTED_VIDEO_EXTS = new Set(['.mp4', '.mkv']);
+
+function isSupportedVideoFile(filePath: string): boolean {
+  try {
+    const ext = path.extname(filePath).toLowerCase();
+    return SUPPORTED_VIDEO_EXTS.has(ext) && fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function extractVideoArg(argv: string[]): string | null {
+  for (const arg of argv.slice(1)) {
+    if (!arg || arg.startsWith('-')) continue;
+    if (isSupportedVideoFile(arg)) {
+      return path.resolve(arg);
+    }
+  }
+  return null;
+}
+
+function dispatchOpenExternalFile(filePath: string): void {
+  const resolved = path.resolve(filePath);
+  if (!isSupportedVideoFile(resolved)) return;
+
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('file:openExternal', resolved);
+  } else {
+    pendingOpenFilePath = resolved;
+  }
+}
+
+// Capture Windows/Linux CLI file argument on cold launch
+const initialArgFile = extractVideoArg(process.argv);
+if (initialArgFile) {
+  pendingOpenFilePath = initialArgFile;
+}
+
+// Single-instance lock so double-clicking another video reuses the open ClipDeck window
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, commandLine) => {
+    const file = extractVideoArg(commandLine);
+    if (file) {
+      dispatchOpenExternalFile(file);
+    } else if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
+// macOS: fired when user double-clicks an associated video in Finder or drags it onto the Dock icon
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  dispatchOpenExternalFile(filePath);
+});
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -75,6 +140,12 @@ function registerIpcHandlers(): void {
     const content = await fsp.readFile(filePath, 'utf8');
     const cues = parseSrtContent(content);
     return { filePath, cues };
+  });
+
+  ipcMain.handle('file:getInitial', async () => {
+    const file = pendingOpenFilePath;
+    pendingOpenFilePath = null;
+    return file;
   });
 
   ipcMain.handle('folder:scan', async (_event, folderPath: string) => {

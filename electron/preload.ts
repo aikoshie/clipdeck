@@ -14,6 +14,16 @@ const api: ClipDeckAPI = {
   exportClips: (req: ExportRequest) => ipcRenderer.invoke('export:run', req),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
   revealInFolder: (filePath: string) => ipcRenderer.invoke('shell:reveal', filePath),
+  getInitialFile: () => ipcRenderer.invoke('file:getInitial'),
+  onOpenExternalFile: (callback: (filePath: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, filePath: string) => {
+      callback(filePath);
+    };
+    ipcRenderer.on('file:openExternal', listener);
+    return () => {
+      ipcRenderer.removeListener('file:openExternal', listener);
+    };
+  },
   onExportProgress: (callback: (progress: ExportProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ExportProgress) => {
       callback(progress);
