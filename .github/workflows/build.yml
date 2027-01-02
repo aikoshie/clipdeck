@@ -6,6 +6,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-and-typecheck:
     runs-on: ubuntu-latest
@@ -28,7 +32,7 @@ jobs:
           - os: windows-latest
             cmd: npm run dist:win
             artifact_name: ClipDeck-Windows
-          - os: macos-latest
+          - os: macos-15-intel
             cmd: npm run dist:mac
             artifact_name: ClipDeck-macOS
     runs-on: ${{ matrix.os }}
